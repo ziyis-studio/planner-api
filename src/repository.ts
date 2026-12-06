@@ -1,3 +1,4 @@
+import { financeRepository } from "./finance.js";
 import { sessionRepository } from "./sessions.js";
 import { fileKey, validateFile } from "./attachments.js";
 import { activityRepository } from "./activity.js";
@@ -12,6 +13,7 @@ import { changesBetween, fromCloud } from "./cloud-mapping.js";
 import { accountRecovery } from "./account-recovery.js";
 import { recoveryPatch } from "./domain/recovery.js";
 export interface ApiRepository {
+  finance?: ReturnType<typeof financeRepository>;
   activity?: ReturnType<typeof activityRepository>;
   recovery?: ReturnType<typeof accountRecovery>;
   load(): Promise<Workspace>;
@@ -148,6 +150,7 @@ export function supabaseRepository(url: string, key: string) {
     }
     return {
       load,
+      finance: financeRepository(client),
       sessions: sessionRepository(client, ownerId),
       files: storedFiles(
         "planner-attachments",

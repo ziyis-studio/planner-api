@@ -1,4 +1,12 @@
 import {
+  financeLedgerSchema,
+  financeQuerySchema,
+  financeCommandSchema,
+  financeSnapshot,
+  applyFinance,
+  financeCsv,
+} from "./domain/finance.js";
+import {
   tagOptions,
   tagOptionsQuery,
   tagList,
@@ -195,6 +203,30 @@ export function createApi(
           ? recoveryPatch(before, result.snapshot)
           : null;
         return json({ data: { ...result, patch } });
+      }
+      if (path === "/v1/sample/finance") {
+        if (request.method !== "POST")
+          throw new ApiError(405, "method_not_allowed", "Use POST.");
+        const input = z
+          .strictObject({
+            ledger: financeLedgerSchema,
+            query: financeQuerySchema,
+            command: financeCommandSchema.optional(),
+            action: z.enum(["snapshot", "backup", "csv"]).default("snapshot"),
+          })
+          .parse(await body(request, 3_500_000));
+        const ledger = input.command
+          ? applyFinance(input.ledger, input.command)
+          : input.ledger;
+        return json({
+          data: {
+            ledger,
+            snapshot: financeSnapshot(ledger, input.query),
+            ...(input.action === "csv"
+              ? { csv: financeCsv(ledger, input.query) }
+              : {}),
+          },
+        });
       }
       if (path === "/v1/sample/meals") {
         if (request.method !== "POST")
@@ -452,6 +484,58 @@ export function createApi(
           );
         return authenticate(token);
       };
+      if (
+        path === "/v1/finance" ||
+        path === "/v1/finance/backup" ||
+        path === "/v1/finance/export" ||
+        path === "/v1/finance/validate"
+      ) {
+        const repo = (await authRepo()).finance;
+        if (!repo)
+          throw new ApiError(
+            503,
+            "finance_unavailable",
+            "The ledger is unavailable.",
+          );
+        if (path.endsWith("/validate")) {
+          if (request.method !== "POST")
+            throw new ApiError(405, "method_not_allowed", "Use POST.");
+          z.strictObject({ ledger: financeLedgerSchema }).parse(
+            await body(request, 3_500_000),
+          );
+          return json({ data: { valid: true } });
+        }
+        if (request.method === "POST" && path === "/v1/finance") {
+          await repo.execute(
+            financeCommandSchema.parse(await body(request, 3_500_000)),
+          );
+          return json({ data: { saved: true } });
+        }
+        if (request.method !== "GET")
+          throw new ApiError(405, "method_not_allowed", "Use GET or POST.");
+        if (path.endsWith("/backup"))
+          return json({ data: await repo.backup() });
+        const query = financeQuerySchema.parse(
+          Object.fromEntries(
+            [
+              "month",
+              "currency",
+              "kind",
+              "accountId",
+              "category",
+              "q",
+              "offset",
+            ].flatMap((k) =>
+              url.searchParams.has(k) ? [[k, url.searchParams.get(k)]] : [],
+            ),
+          ),
+        );
+        return json({
+          data: path.endsWith("/export")
+            ? { csv: await repo.csv(query) }
+            : await repo.snapshot(query),
+        });
+      }
       if (path === "/v1/workspace") {
         if (request.method !== "GET")
           throw new ApiError(405, "method_not_allowed", "Use GET.");
